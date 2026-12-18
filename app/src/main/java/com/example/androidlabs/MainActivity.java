@@ -1,168 +1,137 @@
 package com.example.androidlabs;
 
-import android.content.ContentValues;
-import android.database.Cursor;
-import android.database.sqlite.SQLiteDatabase;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.os.AsyncTask;
 import android.os.Bundle;
 import android.util.Log;
-import android.view.View;
-import android.widget.Button;
-import android.widget.EditText;
-import android.widget.ListView;
+import android.widget.ImageView;
+import android.widget.ProgressBar;
 
-import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.appcompat.widget.SwitchCompat;
-import androidx.core.graphics.Insets;
-import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowInsetsCompat;
 
-import java.util.ArrayList;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
 
 public class MainActivity extends AppCompatActivity {
 
-    private static final String TAG = "Lab5_Cursor";
+    private static final String TAG = "Lab6_CatImages";
+    private static final String CAT_API = "https://cataas.com/cat?json=true";
 
-    private ArrayList<TodoItem> todoList;
-    private TodoAdapter adapter;
-    private SQLiteDatabase db;
+    private ImageView catImage;
+    private ProgressBar progressBar;
+    private CatImages catTask;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
-        View rootView = findViewById(android.R.id.content);
+        catImage = findViewById(R.id.catImage);
+        progressBar = findViewById(R.id.progressBar);
 
-        ViewCompat.setOnApplyWindowInsetsListener(rootView, (view, windowInsets) -> {
-            Insets systemBars = windowInsets.getInsets(
-                    WindowInsetsCompat.Type.systemBars()
-            );
-
-            view.setPadding(
-                    systemBars.left,
-                    systemBars.top,
-                    systemBars.right,
-                    systemBars.bottom
-            );
-
-            return windowInsets;
-        });
-
-        ListView todoListView = findViewById(R.id.todoListView);
-        EditText todoEditText = findViewById(R.id.todoEditText);
-        SwitchCompat urgentSwitch = findViewById(R.id.urgentSwitch);
-        Button addButton = findViewById(R.id.addButton);
-
-        todoList = new ArrayList<>();
-        adapter = new TodoAdapter(this, todoList);
-        todoListView.setAdapter(adapter);
-
-        // Open the database and load saved todos
-        MyOpener opener = new MyOpener(this);
-        db = opener.getWritableDatabase();
-        loadDataFromDatabase();
-
-        // Add button: save to database and add to the list
-        addButton.setOnClickListener(view -> {
-
-            String text = todoEditText.getText().toString().trim();
-            boolean urgent = urgentSwitch.isChecked();
-
-            if (!text.isEmpty()) {
-                ContentValues newRow = new ContentValues();
-                newRow.put(MyOpener.COL_ITEM, text);
-                newRow.put(MyOpener.COL_URGENT, urgent ? 1 : 0);
-                long newId = db.insert(MyOpener.TABLE_NAME, null, newRow);
-
-                TodoItem item = new TodoItem(newId, text, urgent);
-                todoList.add(item);
-
-                adapter.notifyDataSetChanged();
-
-                todoEditText.setText("");
-                urgentSwitch.setChecked(false);
-            }
-        });
-
-        // Long click: delete from database and from the list
-        todoListView.setOnItemLongClickListener(
-                (parent, view, position, id) -> {
-
-                    TodoItem selectedItem = todoList.get(position);
-
-                    new AlertDialog.Builder(MainActivity.this)
-                            .setTitle(R.string.delete_title)
-                            .setMessage(getString(
-                                    R.string.delete_message, position))
-                            .setPositiveButton(R.string.yes,
-                                    (dialog, which) -> {
-                                        db.delete(MyOpener.TABLE_NAME,
-                                                MyOpener.COL_ID + " = ?",
-                                                new String[]{Long.toString(selectedItem.getId())});
-                                        todoList.remove(position);
-                                        adapter.notifyDataSetChanged();
-                                    })
-                            .setNegativeButton(R.string.no,
-                                    (dialog, which) -> dialog.dismiss())
-                            .show();
-
-                    return true;
-                });
-    }
-
-    // Reads all rows from the database into the list
-    private void loadDataFromDatabase() {
-        String[] columns = {MyOpener.COL_ID, MyOpener.COL_ITEM, MyOpener.COL_URGENT};
-        Cursor results = db.query(false, MyOpener.TABLE_NAME, columns,
-                null, null, null, null, null, null);
-
-        printCursor(results);
-
-        int idIndex = results.getColumnIndex(MyOpener.COL_ID);
-        int itemIndex = results.getColumnIndex(MyOpener.COL_ITEM);
-        int urgentIndex = results.getColumnIndex(MyOpener.COL_URGENT);
-
-        while (results.moveToNext()) {
-            long id = results.getLong(idIndex);
-            String text = results.getString(itemIndex);
-            boolean urgent = results.getInt(urgentIndex) == 1;
-            todoList.add(new TodoItem(id, text, urgent));
-        }
-
-        results.close();
-        adapter.notifyDataSetChanged();
-    }
-
-    // Prints debug information about the cursor to Logcat
-    private void printCursor(Cursor c) {
-        Log.d(TAG, "Database version: " + db.getVersion());
-        Log.d(TAG, "Number of columns: " + c.getColumnCount());
-
-        StringBuilder names = new StringBuilder();
-        for (String name : c.getColumnNames()) {
-            names.append(name).append(" ");
-        }
-        Log.d(TAG, "Column names: " + names.toString().trim());
-        Log.d(TAG, "Number of results: " + c.getCount());
-
-        c.moveToPosition(-1);
-        while (c.moveToNext()) {
-            StringBuilder row = new StringBuilder("Row " + c.getPosition() + ": ");
-            for (int i = 0; i < c.getColumnCount(); i++) {
-                row.append(c.getColumnName(i)).append("=")
-                        .append(c.getString(i)).append("  ");
-            }
-            Log.d(TAG, row.toString().trim());
-        }
-        c.moveToPosition(-1);
+        catTask = new CatImages();
+        catTask.execute(CAT_API);
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        if (db != null) {
-            db.close();
+        // Stop the endless loop when the activity is closed
+        if (catTask != null) {
+            catTask.cancel(true);
+        }
+    }
+
+    /** Downloads random cat pictures in a loop and shows each one for a few seconds. */
+    private class CatImages extends AsyncTask<String, Integer, String> {
+
+        private Bitmap currentCat;       // the current cat picture
+        private boolean newCatReady;     // true when onProgressUpdate should swap the image
+
+        @Override
+        protected String doInBackground(String... args) {
+            while (!isCancelled()) {     // endless loop (stops only when the activity closes)
+                try {
+                    // 1. Ask the server for a random cat (JSON)
+                    JSONObject cat = new JSONObject(readUrl(args[0]));
+                    String id = cat.getString("id");
+                    String imageUrl = cat.getString("url");
+                    if (imageUrl.startsWith("/")) {
+                        imageUrl = "https://cataas.com" + imageUrl;
+                    }
+
+                    // 2. Use the local file if it exists, otherwise download and save it
+                    File file = new File(getFilesDir(), id + ".png");
+                    if (file.exists()) {
+                        Log.i(TAG, "Found local image: " + file.getName());
+                        currentCat = BitmapFactory.decodeFile(file.getAbsolutePath());
+                    } else {
+                        Log.i(TAG, "Downloading image: " + imageUrl);
+                        currentCat = downloadBitmap(imageUrl);
+                        if (currentCat != null) {
+                            try (FileOutputStream out = new FileOutputStream(file)) {
+                                currentCat.compress(Bitmap.CompressFormat.PNG, 100, out);
+                            }
+                        }
+                    }
+                    newCatReady = currentCat != null;
+                } catch (Exception e) {
+                    Log.e(TAG, "Could not load cat picture", e);
+                }
+
+                // 3. Let the user enjoy the picture while the progress bar fills up
+                for (int i = 0; i < 100 && !isCancelled(); i++) {
+                    try {
+                        publishProgress(i);
+                        Thread.sleep(30);
+                    } catch (Exception e) {
+                        e.printStackTrace();
+                    }
+                }
+            }
+            return "Done";
+        }
+
+        @Override
+        protected void onProgressUpdate(Integer... values) {
+            // Runs on the UI thread, so it is safe to update the views here
+            progressBar.setProgress(values[0]);
+            if (newCatReady) {
+                catImage.setImageBitmap(currentCat);
+                newCatReady = false;
+            }
+        }
+
+        private String readUrl(String address) throws Exception {
+            HttpURLConnection conn = (HttpURLConnection) new URL(address).openConnection();
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(conn.getInputStream(), "UTF-8"))) {
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    sb.append(line).append('\n');
+                }
+                return sb.toString();
+            } finally {
+                conn.disconnect();
+            }
+        }
+
+        private Bitmap downloadBitmap(String address) throws Exception {
+            HttpURLConnection conn = (HttpURLConnection) new URL(address).openConnection();
+            try (InputStream in = conn.getInputStream()) {
+                return BitmapFactory.decodeStream(in);
+            } finally {
+                conn.disconnect();
+            }
         }
     }
 }
