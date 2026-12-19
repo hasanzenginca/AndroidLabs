@@ -9,6 +9,9 @@ import android.widget.ImageView;
 import android.widget.ProgressBar;
 
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 
 import org.json.JSONObject;
 
@@ -34,6 +37,13 @@ public class MainActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
+        // Keep the views clear of the status and navigation bars (edge-to-edge on Android 15+)
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main), (v, insets) -> {
+            Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return insets;
+        });
+
         catImage = findViewById(R.id.catImage);
         progressBar = findViewById(R.id.progressBar);
 
@@ -53,8 +63,9 @@ public class MainActivity extends AppCompatActivity {
     /** Downloads random cat pictures in a loop and shows each one for a few seconds. */
     private class CatImages extends AsyncTask<String, Integer, String> {
 
-        private Bitmap currentCat;       // the current cat picture
-        private boolean newCatReady;     // true when onProgressUpdate should swap the image
+        // Shared between the background thread and the UI thread, so marked volatile
+        private volatile Bitmap currentCat;    // the current cat picture
+        private volatile boolean newCatReady;  // true when onProgressUpdate should swap the image
 
         @Override
         protected String doInBackground(String... args) {
@@ -70,19 +81,29 @@ public class MainActivity extends AppCompatActivity {
 
                     // 2. Use the local file if it exists, otherwise download and save it
                     File file = new File(getFilesDir(), id + ".png");
+                    Bitmap picture = null;
                     if (file.exists()) {
                         Log.i(TAG, "Found local image: " + file.getName());
-                        currentCat = BitmapFactory.decodeFile(file.getAbsolutePath());
-                    } else {
+                        picture = BitmapFactory.decodeFile(file.getAbsolutePath());
+                        if (picture == null) {
+                            // The saved file is broken (e.g. app closed while saving): download again
+                            Log.w(TAG, "Local image is unreadable, deleting: " + file.getName());
+                            file.delete();
+                        }
+                    }
+                    if (picture == null) {
                         Log.i(TAG, "Downloading image: " + imageUrl);
-                        currentCat = downloadBitmap(imageUrl);
-                        if (currentCat != null) {
+                        picture = downloadBitmap(imageUrl);
+                        if (picture != null) {
                             try (FileOutputStream out = new FileOutputStream(file)) {
-                                currentCat.compress(Bitmap.CompressFormat.PNG, 100, out);
+                                picture.compress(Bitmap.CompressFormat.PNG, 100, out);
                             }
                         }
                     }
-                    newCatReady = currentCat != null;
+                    if (picture != null) {
+                        currentCat = picture;
+                        newCatReady = true;
+                    }
                 } catch (Exception e) {
                     Log.e(TAG, "Could not load cat picture", e);
                 }
